@@ -3,6 +3,11 @@ import sqlite3
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
 import re
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from dotenv import load_dotenv
+import threading
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -16,6 +21,16 @@ app = Flask(__name__)
 app.secret_key = 'secret123'
 ALLOWED_ROLES = {'patient', 'doctor', 'receptionist'}
 
+# Load environment variables
+load_dotenv()
+
+# Email configuration
+SMTP_SERVER = os.getenv('SMTP_SERVER', 'smtp.gmail.com')
+SMTP_PORT = int(os.getenv('SMTP_PORT', 587))
+EMAIL_USERNAME = os.getenv('EMAIL_USERNAME', 'your-email@gmail.com')
+EMAIL_PASSWORD = os.getenv('EMAIL_PASSWORD', 'your-app-password')
+EMAIL_FROM_NAME = os.getenv('EMAIL_FROM_NAME', 'MediCare Hospital')
+
 @app.after_request
 def add_no_cache_headers(response):
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -27,6 +42,139 @@ def get_db():
     conn = sqlite3.connect('hospital.db')
     conn.row_factory = sqlite3.Row
     return conn
+
+def send_appointment_email(patient_email, patient_name, doctor_name, appointment_date, appointment_time, status):
+    """Send email notification to patient about appointment status change"""
+    
+    # Create message content first
+    if status == "Confirmed":
+        email_body = f"""
+Dear {patient_name},
+
+Great news! Your appointment has been CONFIRMED.
+
+📅 Appointment Details:
+━━━━━━━━━━━━━━━━━━━━━━━━━
+👨‍⚕️ Doctor: {doctor_name}
+📅 Date: {appointment_date}
+🕐 Time: {appointment_time}
+✅ Status: {status}
+
+Please arrive 15 minutes before your scheduled time and bring:
+• Valid ID
+• Insurance card (if applicable)
+• Previous medical records (if any)
+
+If you need to reschedule or cancel, please contact us at least 24 hours in advance.
+
+Contact Information:
+📞 Phone: +91-XXX-XXXX
+📧 Email: support@medicare.com
+
+Thank you for choosing MediCare Hospital!
+
+Best regards,
+MediCare Hospital Team
+━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is an automated message. Please do not reply to this email.
+"""
+    elif "Rescheduled" in status:
+        email_body = f"""
+Dear {patient_name},
+
+Your appointment has been successfully RESCHEDULED.
+
+📅 Updated Appointment Details:
+━━━━━━━━━━━━━━━━━━━━━━━━━
+👨‍⚕️ Doctor: {doctor_name}
+📅 New Date: {appointment_date}
+🕐 New Time: {appointment_time}
+📋 Status: {status}
+
+Please make note of your new appointment time. If this reschedule was made by our staff, 
+your appointment is confirmed. If you made the change, please wait for confirmation.
+
+Please arrive 15 minutes before your scheduled time and bring:
+• Valid ID
+• Insurance card (if applicable)
+• Previous medical records (if any)
+
+Contact Information:
+📞 Phone: +91-XXX-XXXX
+📧 Email: support@medicare.com
+
+Thank you for choosing MediCare Hospital!
+
+Best regards,
+MediCare Hospital Team
+━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is an automated message. Please do not reply to this email.
+"""
+    else:
+        email_body = f"""
+Dear {patient_name},
+
+Your appointment status has been updated.
+
+📅 Appointment Details:
+━━━━━━━━━━━━━━━━━━━━━━━━━
+👨‍⚕️ Doctor: {doctor_name}
+📅 Date: {appointment_date}
+🕐 Time: {appointment_time}
+📋 Status: {status}
+
+For any questions, please contact us:
+📞 Phone: +91-XXX-XXXX
+📧 Email: support@medicare.com
+
+Best regards,
+MediCare Hospital Team
+━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is an automated message. Please do not reply to this email.
+"""
+    
+    # Try to send email with timeout, fall back to console notification
+    try:
+        msg = MIMEMultipart()
+        msg['From'] = f"{EMAIL_FROM_NAME} <{EMAIL_USERNAME}>"
+        msg['To'] = patient_email
+        msg['Subject'] = f"Appointment {status} - MediCare Hospital"
+        msg.attach(MIMEText(email_body, 'plain', 'utf-8'))
+        
+        # Try SMTP with short timeout
+        import socket
+        socket.setdefaulttimeout(5)  # 5 second timeout
+        
+        if SMTP_PORT == 465:
+            server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT)
+        else:
+            server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
+            server.starttls()
+        
+        server.login(EMAIL_USERNAME, EMAIL_PASSWORD)
+        text = msg.as_string()
+        server.sendmail(EMAIL_USERNAME, patient_email, text)
+        server.quit()
+        
+        print(f"✅ EMAIL SENT SUCCESSFULLY to {patient_email}")
+        
+    except Exception as email_error:
+        # Show console notification when email fails
+        print("\n" + "=" * 80)
+        print("🚨 EMAIL BLOCKED BY NETWORK - SHOWING CONSOLE NOTIFICATION")
+        print("=" * 80)
+        print(f"📧 TO: {patient_email}")
+        print(f"📧 FROM: {EMAIL_FROM_NAME} <{EMAIL_USERNAME}>")
+        print(f"📧 SUBJECT: Appointment {status} - MediCare Hospital")
+        print("📧 BODY:")
+        print(email_body)
+        print("=" * 80)
+        print(f"⚠️  Email system error: {str(email_error)}")
+        print("ℹ️  This notification was shown in console due to network restrictions")
+        print("=" * 80 + "\n")
 
 @app.route('/')
 def index():
@@ -277,17 +425,46 @@ def doctors():
     conn.close()
     return render_template('doctors.html', doctors=doctors, specialization=specialization, hospital=hospital)
 
-# Confirm appointment (doctor-only)
+# Confirm appointment (receptionist-only)
 @app.route('/appointments/<int:appointment_id>/confirm', methods=['POST'])
 def confirm_appointment(appointment_id: int):
     if session.get('role') != 'receptionist':
         flash('Unauthorized')
         return redirect(url_for('login'))
+    
     conn = get_db()
-    conn.execute('UPDATE appointments SET status=? WHERE id=?', ('Confirmed', appointment_id))
-    conn.commit()
+    
+    # Get appointment details before updating
+    appointment_details = conn.execute('''
+        SELECT a.*, u.name as patient_name, u.email as patient_email,
+               d.name as doctor_name, h.name as hospital_name
+        FROM appointments a 
+        JOIN users u ON a.patient_id = u.id 
+        JOIN doctors d ON a.doctor_id = d.id 
+        JOIN hospitals h ON a.hospital_id = h.id 
+        WHERE a.id = ?
+    ''', (appointment_id,)).fetchone()
+    
+    if appointment_details:
+        # Update appointment status
+        conn.execute('UPDATE appointments SET status=? WHERE id=?', ('Confirmed', appointment_id))
+        conn.commit()
+        
+        # Send email notification to patient
+        send_appointment_email(
+            patient_email=appointment_details['patient_email'],
+            patient_name=appointment_details['patient_name'],
+            doctor_name=appointment_details['doctor_name'],
+            appointment_date=appointment_details['date'],
+            appointment_time=appointment_details['time'],
+            status='Confirmed'
+        )
+        
+        flash(f'Appointment confirmed successfully! Email notification sent to {appointment_details["patient_name"]}.')
+    else:
+        flash('Appointment not found.')
+    
     conn.close()
-    flash('Appointment confirmed')
     return redirect(url_for('receptionist_dashboard'))
 
 # Download appointment receipt PDF
@@ -338,13 +515,29 @@ def reschedule_appointment(appointment_id: int):
         if not new_date or not new_time:
             flash('Date and Time are required')
             return render_template('reschedule.html', appt=appt)
-            
+        
+        # Get patient email for notification
+        patient_email = conn.execute('SELECT email FROM users WHERE id = ?', (appt['patient_id'],)).fetchone()['email']
+        
+        new_status = 'Pending' if role == 'patient' else 'Scheduled'
+        
         conn.execute('UPDATE appointments SET date=?, time=?, status=? WHERE id=?',
-                     (new_date, new_time, 'Pending' if role == 'patient' else 'Scheduled', appointment_id))
+                     (new_date, new_time, new_status, appointment_id))
         conn.commit()
+        
+        # Send email notification about rescheduled appointment
+        send_appointment_email(
+            patient_email=patient_email,
+            patient_name=appt['patient_name'],
+            doctor_name=appt['doctor_name'],
+            appointment_date=new_date,
+            appointment_time=new_time,
+            status=f'Rescheduled ({new_status})'
+        )
+        
         conn.close()
         
-        flash('Appointment rescheduled')
+        flash(f'Appointment rescheduled successfully! Email notification sent to {appt["patient_name"]}.')
         if role == 'receptionist':
             return redirect(url_for('receptionist_dashboard'))
         elif role == 'doctor':

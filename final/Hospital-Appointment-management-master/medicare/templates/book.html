@@ -13,37 +13,32 @@
                 <form method="post">
                     <div class="row">
                         <div class="col-md-6 mb-4">
-                            <label for="doctor_id" class="form-label fw-semibold">
-                                <i class="fas fa-user-md me-2"></i>Select Doctor
+                            <label for="hospital_id" class="form-label fw-semibold">
+                                <i class="fas fa-hospital me-2"></i>Hospital
                             </label>
-                            <select name="doctor_id" id="doctor_id" class="form-select" required onchange="updateHospitalAndSpecialization()">
-                                <option value="">Choose a doctor</option>
-                                {% for doctor in doctors %}
-                                <option value="{{ doctor.id }}" 
-                                        data-hospital="{{ doctor.hospital_id }}" 
-                                        data-specialization="{{ doctor.specialization_english }}"
-                                        data-hospital-name="{{ doctor.hospital_name }}">
-                                    {{ doctor.name }} - {{ doctor.specialization_english }}
-                                </option>
-                                {% endfor %}
+                            <select name="hospital_id" id="hospital_id" class="form-select" required onchange="updateSpecializations()">
+                                <option value="">Choose a hospital</option>
                             </select>
                         </div>
                         
                         <div class="col-md-6 mb-4">
-                            <label for="hospital_id" class="form-label fw-semibold">
-                                <i class="fas fa-hospital me-2"></i>Hospital
+                            <label for="specialization" class="form-label fw-semibold">
+                                <i class="fas fa-stethoscope me-2"></i>Specialization
                             </label>
-                            <input type="hidden" name="hospital_id" id="hospital_id" required>
-                            <input type="text" id="hospital_display" class="form-control" readonly placeholder="Select a doctor first">
+                            <select name="specialization" id="specialization" class="form-select" required onchange="updateDoctors()" disabled>
+                                <option value="">Select hospital first</option>
+                            </select>
                         </div>
                     </div>
                     
                     <div class="row">
                         <div class="col-md-6 mb-4">
-                            <label for="specialization" class="form-label fw-semibold">
-                                <i class="fas fa-stethoscope me-2"></i>Specialization
+                            <label for="doctor_id" class="form-label fw-semibold">
+                                <i class="fas fa-user-md me-2"></i>Select Doctor
                             </label>
-                            <input type="text" name="specialization" id="specialization" class="form-control" readonly placeholder="Select a doctor first">
+                            <select name="doctor_id" id="doctor_id" class="form-select" required disabled>
+                                <option value="">Select specialization first</option>
+                            </select>
                         </div>
                         
                         <div class="col-md-6 mb-4">
@@ -75,19 +70,102 @@
 </div>
 
 <script>
-function updateHospitalAndSpecialization() {
-    const doctorSelect = document.getElementById('doctor_id');
-    const selectedOption = doctorSelect.options[doctorSelect.selectedIndex];
+// Store all doctors data for filtering
+const allDoctors = [
+    {% for doctor in doctors %}
+    {
+        id: {{ doctor.id }},
+        name: "{{ doctor.name }}",
+        hospital_id: {{ doctor.hospital_id }},
+        hospital_name: "{{ doctor.hospital_name }}",
+        specialization: "{{ doctor.specialization_english }}"
+    }{% if not loop.last %},{% endif %}
+    {% endfor %}
+];
+
+// Populate hospitals dropdown on page load
+document.addEventListener('DOMContentLoaded', function() {
+    populateHospitals();
+});
+
+function populateHospitals() {
+    const hospitalSelect = document.getElementById('hospital_id');
+    const uniqueHospitals = [...new Set(allDoctors.map(doc => JSON.stringify({
+        id: doc.hospital_id,
+        name: doc.hospital_name
+    })))].map(str => JSON.parse(str));
     
-    if (selectedOption.value) {
-        document.getElementById('hospital_id').value = selectedOption.dataset.hospital;
-        document.getElementById('hospital_display').value = selectedOption.dataset.hospitalName;
-        document.getElementById('specialization').value = selectedOption.dataset.specialization;
-    } else {
-        document.getElementById('hospital_id').value = '';
-        document.getElementById('hospital_display').value = '';
-        document.getElementById('specialization').value = '';
+    // Clear existing options except the first one
+    hospitalSelect.innerHTML = '<option value="">Choose a hospital</option>';
+    
+    // Add unique hospitals
+    uniqueHospitals.forEach(hospital => {
+        const option = document.createElement('option');
+        option.value = hospital.id;
+        option.textContent = hospital.name;
+        hospitalSelect.appendChild(option);
+    });
+}
+
+function updateSpecializations() {
+    const hospitalId = document.getElementById('hospital_id').value;
+    const specializationSelect = document.getElementById('specialization');
+    const doctorSelect = document.getElementById('doctor_id');
+    
+    // Reset dependent dropdowns
+    specializationSelect.innerHTML = '<option value="">Choose a specialization</option>';
+    doctorSelect.innerHTML = '<option value="">Select specialization first</option>';
+    doctorSelect.disabled = true;
+    
+    if (!hospitalId) {
+        specializationSelect.disabled = true;
+        return;
     }
+    
+    // Get doctors for selected hospital
+    const hospitalDoctors = allDoctors.filter(doc => doc.hospital_id == hospitalId);
+    
+    // Get unique specializations for this hospital
+    const uniqueSpecializations = [...new Set(hospitalDoctors.map(doc => doc.specialization))];
+    
+    // Populate specializations
+    uniqueSpecializations.forEach(spec => {
+        const option = document.createElement('option');
+        option.value = spec;
+        option.textContent = spec;
+        specializationSelect.appendChild(option);
+    });
+    
+    specializationSelect.disabled = false;
+}
+
+function updateDoctors() {
+    const hospitalId = document.getElementById('hospital_id').value;
+    const specialization = document.getElementById('specialization').value;
+    const doctorSelect = document.getElementById('doctor_id');
+    
+    // Reset doctors dropdown
+    doctorSelect.innerHTML = '<option value="">Choose a doctor</option>';
+    
+    if (!hospitalId || !specialization) {
+        doctorSelect.disabled = true;
+        return;
+    }
+    
+    // Filter doctors by hospital and specialization
+    const filteredDoctors = allDoctors.filter(doc => 
+        doc.hospital_id == hospitalId && doc.specialization === specialization
+    );
+    
+    // Populate doctors
+    filteredDoctors.forEach(doctor => {
+        const option = document.createElement('option');
+        option.value = doctor.id;
+        option.textContent = doctor.name;
+        doctorSelect.appendChild(option);
+    });
+    
+    doctorSelect.disabled = false;
 }
 
 // Set minimum date to today
